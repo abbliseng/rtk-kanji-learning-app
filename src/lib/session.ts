@@ -5,8 +5,6 @@ import { BURNED } from './srs';
 export interface Settings {
   newPerDay: number;
   batchSize: number;
-  /** Stages 1..mcStages are reviewed with multiple choice, later stages by typing. */
-  mcStages: number;
   /** No new lessons while more reviews than this are waiting. */
   backlogLimit: number;
   /** Epoch ms when vacation mode started, or null. */
@@ -17,7 +15,6 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   newPerDay: 10,
   batchSize: 5,
-  mcStages: 2,
   backlogLimit: 100,
   vacationSince: null,
   lastBackupAt: null
@@ -100,35 +97,29 @@ export function shuffle<T>(items: T[], random = Math.random): T[] {
 }
 
 /**
- * Three wrong options for a multiple-choice question. RTK groups kanji by shared
- * parts, so kanji you have met within ~50 frames look alike and make good distractors.
+ * Wrong kanji to show next to the right one. Look-alikes make the best test: kanji
+ * that share parts with the answer score highest, then kanji you have already met,
+ * then neighbours in the book (RTK groups kanji by shared parts). A little randomness
+ * keeps the same set from coming back every time.
  */
-export function pickDistractors(
+export function pickLookalikes(
   frame: number,
-  keywordOf: (frame: number) => string,
+  partsOf: (frame: number) => string[],
   started: Set<number>,
   total: number,
-  random = Math.random,
-  count = 3
+  count: number,
+  random = Math.random
 ): number[] {
-  const near = (radius: number, onlyStarted: boolean) => {
-    const out: number[] = [];
-    for (let f = Math.max(1, frame - radius); f <= Math.min(total, frame + radius); f++) {
-      if (f !== frame && (!onlyStarted || started.has(f))) out.push(f);
-    }
-    return out;
-  };
-  const chosen: number[] = [];
-  const keywords = new Set([keywordOf(frame).toLowerCase()]);
-  for (const pool of [near(50, true), near(150, true), near(30, false), near(total, false)]) {
-    for (const f of shuffle(pool, random)) {
-      if (chosen.length === count) return chosen;
-      const kw = keywordOf(f).toLowerCase();
-      if (!keywords.has(kw)) {
-        keywords.add(kw);
-        chosen.push(f);
-      }
-    }
+  const parts = new Set(partsOf(frame));
+  const scored: [number, number][] = [];
+  for (let f = 1; f <= total; f++) {
+    if (f === frame) continue;
+    let shared = 0;
+    for (const p of partsOf(f)) if (parts.has(p)) shared++;
+    const score =
+      Math.min(shared, 4) * 2 + (started.has(f) ? 3 : 0) + (Math.abs(f - frame) <= 50 ? 1 : 0) + random() * 2.5;
+    scored.push([score, f]);
   }
-  return chosen;
+  scored.sort((a, b) => b[0] - a[0]);
+  return scored.slice(0, count).map(([, f]) => f);
 }

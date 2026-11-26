@@ -8,7 +8,7 @@ import {
   hourlyForecast,
   lessonsLeftToday,
   nextLessonFrames,
-  pickDistractors,
+  pickLookalikes,
   startOfDay
 } from '../src/lib/session';
 import { dayKey, streak } from '../src/lib/stats';
@@ -74,20 +74,29 @@ describe('hourlyForecast', () => {
   });
 });
 
-describe('pickDistractors', () => {
-  const keywordOf = (f: number) => KANJI[f - 1].keyword;
+describe('pickLookalikes', () => {
+  const partsOf = (f: number) => KANJI[f - 1].parts;
 
-  it('returns three distinct wrong answers, preferring nearby started kanji', () => {
-    const started = new Set([90, 95, 100, 105, 110]);
-    const picks = pickDistractors(100, keywordOf, started, TOTAL, () => 0.3);
-    expect(picks).toHaveLength(3);
-    expect(picks).not.toContain(100);
-    expect(picks.every((f) => started.has(f))).toBe(true);
-    expect(new Set(picks.map(keywordOf)).size).toBe(3);
+  it('returns the requested number of other kanji', () => {
+    for (const count of [3, 5, 8, 11]) {
+      const picks = pickLookalikes(500, partsOf, new Set(), TOTAL, count);
+      expect(picks).toHaveLength(count);
+      expect(new Set(picks).size).toBe(count);
+      expect(picks).not.toContain(500);
+    }
   });
 
-  it('still finds options at the very start of the book', () => {
-    expect(pickDistractors(1, keywordOf, new Set(), TOTAL)).toHaveLength(3);
+  it('prefers kanji that share parts with the answer', () => {
+    // 海 sea (frame 500) is water + every: other water kanji should dominate
+    const picks = pickLookalikes(500, partsOf, new Set(), TOTAL, 8, () => 0.5);
+    const shared = picks.filter((f) => partsOf(f).some((p) => partsOf(500).includes(p)));
+    expect(shared.length).toBe(8);
+  });
+
+  it('prefers kanji already started over unseen ones with the same score', () => {
+    const started = new Set([10, 20, 30]);
+    const picks = pickLookalikes(1, partsOf, started, TOTAL, 3, () => 0.5);
+    expect(picks.sort((a, b) => a - b)).toEqual([10, 20, 30]);
   });
 });
 

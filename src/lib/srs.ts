@@ -56,7 +56,13 @@ export function nextReviewAt(stage: number, now: number): number | null {
   return interval === undefined ? null : now + interval;
 }
 
-/** Multiple choice up to and including `mcStages`, typed answers after that. */
-export function reviewMode(stage: number, mcStages: number): 'choice' | 'typed' {
-  return stage <= mcStages ? 'choice' : 'typed';
+/**
+ * How many kanji to choose from when reviewing (keyword → kanji). The better you
+ * know a kanji, the more look-alikes it has to stand out from.
+ */
+export function choiceCount(stage: number): number {
+  if (stage <= 2) return 4;
+  if (stage < GURU) return 6;
+  if (stage < 7) return 9;
+  return 12;
 }

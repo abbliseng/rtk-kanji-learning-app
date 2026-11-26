@@ -1,18 +1,17 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { checkAnswer, type Verdict } from '../lib/answer';
   import { db } from '../lib/db';
-  import { byFrame, keywordIndex, TOTAL } from '../lib/kanji';
-  import { pickDistractors, shuffle } from '../lib/session';
+  import { byFrame, TOTAL } from '../lib/kanji';
+  import { pickLookalikes, shuffle } from '../lib/session';
   import { stageName } from '../lib/srs';
-  import { logAnswer, store } from '../lib/state.svelte';
+  import { app, logAnswer, store } from '../lib/state.svelte';
   import StoryPanel from './StoryPanel.svelte';
 
   let {
     frames,
     title,
     kind,
-    modeOf,
+    choicesOf,
     onitemdone,
     onfinish,
     onquit,
@@ -21,7 +20,8 @@
     frames: number[];
     title: string;
     kind: 'lesson' | 'review';
-    modeOf: (frame: number) => 'choice' | 'typed';
+    /** How many kanji to choose from for this frame (the answer included). */
+    choicesOf: (frame: number) => number;
     /** Called once per kanji when it is finally answered right; may return its new stage. */
     onitemdone: (frame: number, wrongInSession: boolean) => Promise<number | void>;
     onfinish: () => void;
@@ -39,42 +39,41 @@
   type Feedback = {
     frame: number;
     correct: boolean;
-    verdict: Verdict | null;
-    given: string;
+    /** The kanji picked when it was the wrong one. */
+    picked?: number;
     newStage?: number;
     logId: number;
   };
   let feedback = $state<Feedback | null>(null);
-  let typed = $state('');
-  let input = $state<HTMLInputElement>();
   let continueBtn = $state<HTMLButtonElement>();
   let busy = false;
 
   const current = $derived(queue[0]);
-  const mode = $derived(current === undefined ? 'choice' : modeOf(current));
   const options = $derived.by(() => {
-    if (current === undefined || mode !== 'choice') return [];
+    if (current === undefined) return [];
     const started = new Set([...store.progress.keys(), ...extraStarted]);
-    const wrong = pickDistractors(current, (f) => byFrame(f).keyword, started, TOTAL);
+    const wrong = pickLookalikes(current, (f) => byFrame(f).parts, started, TOTAL, choicesOf(current) - 1);
     return shuffle([current, ...wrong]);
   });
+  const columns = $derived(options.length <= 4 ? 2 : options.length <= 9 ? 3 : 4);
 
   $effect(() => {
     if (feedback) tick().then(() => continueBtn?.focus());
-    else if (mode === 'typed') tick().then(() => input?.focus());
   });
 
-  async function judge(correct: boolean, verdict: Verdict | null, given: string) {
+  async function choose(picked: number) {
     if (busy || current === undefined) return;
     busy = true;
     const frame = current;
+    const correct = picked === frame;
     const stageBefore = store.progress.get(frame)?.stage ?? 0;
     const logId = await logAnswer({
       frame,
       at: Date.now(),
-      mode: kind === 'lesson' ? 'lesson' : mode,
+      mode: kind === 'lesson' ? 'lesson' : 'choice',
       correct,
-      typed: mode === 'typed' ? given : undefined,
+      picked: correct ? undefined : picked,
+      choices: options.length,
       stageBefore,
       stageAfter: stageBefore
     });
@@ -90,19 +89,11 @@
       const at = Math.min(rest.length, 3 + Math.floor(Math.random() * 3));
       queue = [...rest.slice(0, at), frame, ...rest.slice(at)];
     }
-    feedback = { frame, correct, verdict, given, newStage, logId };
-    typed = '';
+    feedback = { frame, correct, picked: correct ? undefined : picked, newStage, logId };
     busy = false;
   }
 
-  function submitTyped(e: SubmitEvent) {
-    e.preventDefault();
-    if (!typed.trim() || current === undefined) return;
-    const verdict = checkAnswer(typed, current, byFrame(current).keyword, keywordIndex);
-    judge(verdict.result === 'correct' || verdict.result === 'close', verdict, typed);
-  }
-
-  /** "I knew that": undo a wrong mark (for typos the checker didn't catch). */
+  /** "I knew that": undo a mis-tap. */
   async function override() {
     if (!feedback || feedback.correct || busy) return;
     busy = true;
@@ -132,66 +123,41 @@
 
   {#if feedback}
     {@const k = byFrame(feedback.frame)}
-    <div class="prompt">
-      <span class="kanji big">{k.kanji}</span>
-    </div>
     <div class="result card" class:good={feedback.correct} class:bad={!feedback.correct}>
-      {#if feedback.correct && feedback.verdict?.result === 'close'}
-        <p class="verdict close">Close: check the spelling</p>
-      {:else if feedback.correct}
-        <p class="verdict">Correct</p>
-      {:else if feedback.verdict?.result === 'other'}
-        <p class="verdict">That's the keyword of another kanji</p>
-        <p class="others">
-          {#each feedback.verdict.frames as f (f)}
-            <span><span class="kanji">{byFrame(f).kanji}</span> {byFrame(f).keyword} <span class="muted small">#{f}</span></span>
-          {/each}
-        </p>
-      {:else}
-        <p class="verdict">Not quite{feedback.given ? `: “${feedback.given}”` : ''}</p>
-      {/if}
+      <p class="verdict">{feedback.correct ? 'Correct' : 'Not this one'}</p>
+      <span class="kanji answer">{k.kanji}</span>
       <h2>{k.keyword}</h2>
       <p class="muted small">
         Frame {k.frame}{#if feedback.newStage !== undefined}
           · now {stageName(feedback.newStage)}{/if}
       </p>
+      {#if feedback.picked !== undefined && !feedback.correct}
+        {@const p = byFrame(feedback.picked)}
+        <button class="picked" onclick={() => (app.detail = p.frame)}>
+          You picked <span class="kanji">{p.kanji}</span> <strong>{p.keyword}</strong>
+          <span class="muted small">· compare the two stories ›</span>
+        </button>
+      {/if}
     </div>
 
     <div class="buttons">
       <button class="btn btn-primary btn-block" bind:this={continueBtn} onclick={next}>Continue</button>
       {#if !feedback.correct && kind === 'review'}
-        <button class="btn btn-quiet" onclick={override}>I knew that</button>
+        <button class="btn btn-quiet" onclick={override}>I knew that (mis-tap)</button>
       {/if}
     </div>
 
     <div class="card"><StoryPanel frame={feedback.frame} compact /></div>
   {:else if current !== undefined}
     <div class="prompt">
-      <span class="kanji big">{byFrame(current).kanji}</span>
-      <p class="muted small">{mode === 'choice' ? 'Pick the keyword' : 'Type the keyword'}</p>
+      <h1>{byFrame(current).keyword}</h1>
+      <p class="muted small">Recall the story, write the kanji on paper or your palm, then pick it.</p>
     </div>
-    {#if mode === 'choice'}
-      <div class="choices">
-        {#each options as f (f)}
-          <button class="btn" onclick={() => judge(f === current, null, byFrame(f).keyword)}>{byFrame(f).keyword}</button>
-        {/each}
-      </div>
-    {:else}
-      <form onsubmit={submitTyped}>
-        <input
-          bind:this={input}
-          bind:value={typed}
-          type="text"
-          autocomplete="off"
-          autocapitalize="none"
-          autocorrect="off"
-          spellcheck="false"
-          enterkeyhint="done"
-          placeholder="Keyword"
-        />
-        <button class="btn btn-primary btn-block" type="submit" disabled={!typed.trim()}>Check</button>
-      </form>
-    {/if}
+    <div class="choices" style="grid-template-columns: repeat({columns}, 1fr)">
+      {#each options as f (f)}
+        <button class="choice kanji" onclick={() => choose(f)} aria-label="Option {byFrame(f).kanji}">{byFrame(f).kanji}</button>
+      {/each}
+    </div>
   {/if}
 </div>
 
@@ -234,11 +200,12 @@
     display: grid;
     justify-items: center;
     gap: 10px;
-    padding: 24px 0 8px;
+    padding: 32px 0 12px;
+    text-align: center;
   }
 
-  .big {
-    font-size: 7rem;
+  .prompt h1 {
+    font-size: 2.2rem;
   }
 
   .choices {
@@ -246,24 +213,25 @@
     gap: 10px;
   }
 
-  .choices .btn {
-    padding: 16px;
-    font-size: 1.05rem;
+  .choice {
+    aspect-ratio: 1;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    border-radius: var(--radius);
+    font-size: clamp(2rem, 11vw, 3.4rem);
+    font-family: var(--kanji-sans);
+    color: var(--text);
+    cursor: pointer;
   }
 
-  form {
-    display: grid;
-    gap: 10px;
-  }
-
-  form input {
-    text-align: center;
-    font-size: 1.2rem;
+  .choice:active {
+    background: var(--surface-2);
   }
 
   .result {
     text-align: center;
     display: grid;
+    justify-items: center;
     gap: 6px;
   }
 
@@ -284,21 +252,27 @@
     color: var(--bad);
   }
 
-  .verdict.close {
-    color: var(--close);
-  }
-
-  .others {
-    display: grid;
-    gap: 4px;
-  }
-
-  .others .kanji {
-    font-size: 1.4rem;
+  .answer {
+    font-size: 5.5rem;
+    font-family: var(--kanji-sans); /* same style as the choice buttons */
   }
 
   h2 {
     font-size: 1.5rem;
+  }
+
+  .picked {
+    margin-top: 6px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 8px 12px;
+    cursor: pointer;
+  }
+
+  .picked .kanji {
+    font-size: 1.4rem;
+    vertical-align: middle;
   }
 
   .buttons {

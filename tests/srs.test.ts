@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BURNED, isLearned, nextReviewAt, nextStage, reviewMode, stageGroup, stageName } from '../src/lib/srs';
+import { BURNED, choiceCount, isLearned, nextReviewAt, nextStage, stageGroup, stageName } from '../src/lib/srs';
 
 describe('nextStage', () => {
   it('moves up one stage on a clean answer', () => {
@@ -29,11 +29,13 @@ describe('scheduling', () => {
     expect(nextReviewAt(BURNED, 0)).toBeNull();
   });
 
-  it('switches from multiple choice to typing after mcStages', () => {
-    expect(reviewMode(1, 2)).toBe('choice');
-    expect(reviewMode(2, 2)).toBe('choice');
-    expect(reviewMode(3, 2)).toBe('typed');
-    expect(reviewMode(1, 0)).toBe('typed');
+  it('offers more kanji to choose from as the stage rises', () => {
+    expect(choiceCount(1)).toBe(4);
+    expect(choiceCount(2)).toBe(4);
+    expect(choiceCount(3)).toBe(6);
+    expect(choiceCount(5)).toBe(9);
+    expect(choiceCount(7)).toBe(12);
+    expect(choiceCount(8)).toBe(12);
   });
 });
 

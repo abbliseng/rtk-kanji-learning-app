@@ -69,6 +69,11 @@
 
     <div class="card"><StoryPanel frame={k.frame} /></div>
 
+    <p class="muted small hint">
+      Heisig's routine: fix the keyword's meaning, picture the story, then write the kanji once with pen and paper,
+      retelling the story as you go.
+    </p>
+
     <div class="nav">
       <button class="btn" disabled={index === 0} onclick={() => index--}>Back</button>
       {#if index < batch.length - 1}
@@ -83,7 +88,7 @@
     frames={batch}
     title="Lesson quiz"
     kind="lesson"
-    modeOf={() => 'choice'}
+    choicesOf={() => 4}
     onitemdone={async () => {}}
     onfinish={finishQuiz}
     onquit={onclose}

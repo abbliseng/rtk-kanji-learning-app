@@ -1,5 +1,4 @@
 import data from '../data/rtk6.json';
-import { buildKeywordIndex } from './answer';
 
 export interface Kanji {
   frame: number;
@@ -14,7 +13,6 @@ export interface Kanji {
 export const KANJI = data as Kanji[];
 export const TOTAL = KANJI.length;
 export const byFrame = (frame: number) => KANJI[frame - 1];
-export const keywordIndex = buildKeywordIndex(KANJI);
 
 export const LESSONS: { lesson: number; frames: Kanji[] }[] = [];
 for (const k of KANJI) {

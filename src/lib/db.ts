@@ -14,9 +14,14 @@ export interface ReviewLog {
   id?: number;
   frame: number;
   at: number;
+  /** 'typed' only appears in logs from before reviews went keyword → kanji. */
   mode: 'choice' | 'typed' | 'lesson';
   correct: boolean;
   typed?: string;
+  /** The wrong kanji's frame, when one was picked. */
+  picked?: number;
+  /** How many kanji were on offer. */
+  choices?: number;
   stageBefore: number;
   stageAfter: number;
   /** Set when a wrong answer was flipped with "I knew that". */

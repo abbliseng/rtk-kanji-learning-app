@@ -90,11 +90,6 @@
     <input type="number" inputmode="numeric" min="1" max="20" value={app.settings.batchSize} onchange={numberField('batchSize', 1, 20)} />
   </label>
   <label>
-    <span>Multiple-choice stages before typing</span>
-    <input type="number" inputmode="numeric" min="0" max="8" value={app.settings.mcStages} onchange={numberField('mcStages', 0, 8)} />
-    <small class="muted">2 = Apprentice 1–2 are multiple choice, typing from Apprentice 3.</small>
-  </label>
-  <label>
     <span>Pause new kanji above this many due reviews</span>
     <input type="number" inputmode="numeric" min="10" max="1000" value={app.settings.backlogLimit} onchange={numberField('backlogLimit', 10, 1000)} />
   </label>

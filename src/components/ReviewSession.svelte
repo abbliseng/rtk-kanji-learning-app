@@ -1,7 +1,7 @@
 <script lang="ts">
   import { dueFrames } from '../lib/session';
-  import { reviewMode } from '../lib/srs';
-  import { app, completeReview, schedulerNow, store } from '../lib/state.svelte';
+  import { choiceCount } from '../lib/srs';
+  import { completeReview, schedulerNow, store } from '../lib/state.svelte';
   import Quiz from './Quiz.svelte';
 
   let { onclose }: { onclose: () => void } = $props();
@@ -23,7 +23,7 @@
     {frames}
     title="Reviews"
     kind="review"
-    modeOf={(f) => reviewMode(store.progress.get(f)?.stage ?? 1, app.settings.mcStages)}
+    choicesOf={(f) => choiceCount(store.progress.get(f)?.stage ?? 1)}
     onitemdone={(f, wrong) => completeReview(f, wrong)}
     onfinish={() => (done = true)}
     onquit={onclose}
