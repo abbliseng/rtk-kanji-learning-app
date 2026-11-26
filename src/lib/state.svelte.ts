@@ -1,4 +1,4 @@
-import { db, type BookPrimitive, type Progress, type ReviewLog } from './db';
+import { db, type BookNote, type BookPrimitive, type Progress, type ReviewLog } from './db';
 import { TOTAL } from './kanji';
 import { DEFAULT_SETTINGS, type Settings } from './session';
 import { nextReviewAt, nextStage } from './srs';
@@ -23,18 +23,23 @@ export const app = $state({
 /** Replaced (not mutated) on every change so Svelte notices. */
 export const store = $state({ progress: new Map<number, Progress>() });
 
+/** Images of the primitive shapes the ebook draws with its own font, keyed by code point ("e03a"). */
+export const glyphs = $state({ map: {} as Record<string, string> });
+
 /** The clock the scheduler uses: frozen while vacation mode is on. */
 export const schedulerNow = () => app.settings.vacationSince ?? app.now;
 
 let clockStarted = false;
 
 export async function start(): Promise<void> {
-  const [progress, settings, activeDays, bookCount] = await Promise.all([
+  const [progress, settings, activeDays, bookCount, glyphMap] = await Promise.all([
     db.progress.toArray(),
     db.kv.get('settings'),
     db.kv.get('activeDays'),
-    db.book.count()
+    db.book.count(),
+    db.kv.get('glyphs')
   ]);
+  glyphs.map = (glyphMap?.value as Record<string, string>) ?? {};
   store.progress = new Map(progress.map((p) => [p.frame, p]));
   app.settings = { ...DEFAULT_SETTINGS, ...((settings?.value as Partial<Settings>) ?? {}) };
   app.activeDays = (activeDays?.value as string[]) ?? [];
@@ -135,9 +140,11 @@ export async function setVacation(on: boolean): Promise<void> {
 
 export interface BookFile {
   edition: number;
-  frames: { frame: number; story: string }[];
-  primitives: { name: string; afterFrame: number; text: string }[];
+  frames: { frame: number; story: string; strokeRows?: string[] }[];
+  primitives: { name: string; afterFrame: number; text: string; strokeRows?: string[] }[];
   lessonIntros: Record<string, string>;
+  notes?: BookNote[];
+  glyphs?: Record<string, string>;
 }
 
 export async function importBook(file: BookFile): Promise<number> {
@@ -147,10 +154,19 @@ export async function importBook(file: BookFile): Promise<number> {
   await db.transaction('rw', db.book, db.primitives, db.kv, async () => {
     await db.book.clear();
     await db.primitives.clear();
-    await db.book.bulkPut(file.frames.filter((f) => f.story).map((f) => ({ frame: f.frame, story: f.story })));
-    await db.primitives.bulkAdd(file.primitives.map((p) => ({ name: p.name, afterFrame: p.afterFrame, text: p.text })));
+    await db.book.bulkPut(
+      file.frames
+        .filter((f) => f.story || f.strokeRows)
+        .map((f) => ({ frame: f.frame, story: f.story, strokeRows: f.strokeRows }))
+    );
+    await db.primitives.bulkAdd(
+      file.primitives.map((p) => ({ name: p.name, afterFrame: p.afterFrame, text: p.text, strokeRows: p.strokeRows }))
+    );
     await db.kv.put({ key: 'lessonIntros', value: file.lessonIntros });
+    await db.kv.put({ key: 'notes', value: file.notes ?? [] });
+    await db.kv.put({ key: 'glyphs', value: file.glyphs ?? {} });
   });
+  glyphs.map = file.glyphs ?? {};
   app.bookCount = await db.book.count();
   return app.bookCount;
 }
@@ -158,21 +174,32 @@ export async function importBook(file: BookFile): Promise<number> {
 export async function clearBook(): Promise<void> {
   await db.book.clear();
   await db.primitives.clear();
-  await db.kv.delete('lessonIntros');
+  await db.kv.bulkDelete(['lessonIntros', 'notes', 'glyphs']);
+  glyphs.map = {};
   app.bookCount = 0;
 }
 
-export async function bookStory(frame: number): Promise<{ story?: string; primitives: BookPrimitive[] }> {
-  const [row, primitives] = await Promise.all([
+export async function bookStory(
+  frame: number
+): Promise<{ story?: string; strokeRows?: string[]; primitives: BookPrimitive[]; notes: BookNote[] }> {
+  const [row, primitives, notes] = await Promise.all([
     db.book.get(frame),
-    db.primitives.where('afterFrame').equals(frame - 1).toArray()
+    db.primitives.where('afterFrame').equals(frame - 1).toArray(),
+    db.kv.get('notes')
   ]);
-  return { story: row?.story, primitives };
+  const after = ((notes?.value as BookNote[] | undefined) ?? []).filter((n) => n.afterFrame === frame);
+  return { story: row?.story, strokeRows: row?.strokeRows, primitives, notes: after };
 }
 
 export async function lessonIntro(lesson: number): Promise<string | undefined> {
   const intros = (await db.kv.get('lessonIntros'))?.value as Record<string, string> | undefined;
   return intros?.[String(lesson)];
+}
+
+/** Heisig's notes that sit between the frames of a lesson. */
+export async function lessonNotes(lesson: number): Promise<BookNote[]> {
+  const notes = ((await db.kv.get('notes'))?.value as BookNote[] | undefined) ?? [];
+  return notes.filter((n) => n.lesson === lesson);
 }
 
 // ---------- Backup ----------

@@ -17,11 +17,16 @@ GitHub Pages needs a public repo, so **nothing from the book is committed**:
 Needs Python 3.11+ and `pdftotext` (xpdf or poppler) on PATH.
 
 ```sh
-# 1. Stories, primitives and lesson intros from your PDF -> private/rtk6-book.json
+# 1. The book's figures (stroke-order rows, primitive shapes) -> private/rtk6-figures.json
+#    Needs `pip install playwright pillow`, Microsoft Edge (or `playwright install chromium`) and `npm install`.
+python scripts/extract_figures.py rtkv6.pdf
+
+# 2. Stories, primitives, lesson intros and notes from your PDF, merged with the figures
+#    and with your corrections in private/corrections.json -> private/rtk6-book.json
 curl -L -o private/heisig-kanjis.csv https://raw.githubusercontent.com/sdcr/heisig-kanjis/master/heisig-kanjis.csv
 python -X utf8 scripts/extract_book.py rtkv6.pdf private/heisig-kanjis.csv
 
-# 2. Public kanji list -> src/data/rtk6.json (commit this one)
+# 3. Public kanji list -> src/data/rtk6.json (commit this one)
 python -X utf8 scripts/build_public_data.py
 ```
 

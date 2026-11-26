@@ -3,6 +3,7 @@
   import { dueFrames, lessonsLeftToday, nextLessonFrames } from '../lib/session';
   import { app, completeLessons, lessonIntro, schedulerNow, store } from '../lib/state.svelte';
   import Quiz from './Quiz.svelte';
+  import BookText from './BookText.svelte';
   import StoryPanel from './StoryPanel.svelte';
 
   let { onclose }: { onclose: () => void } = $props();
@@ -57,7 +58,7 @@
     {#if intro}
       <details class="card intro" open>
         <summary>Lesson {k.lesson}</summary>
-        <p class="story small">{intro}</p>
+        <div class="small"><BookText text={intro} /></div>
       </details>
     {/if}
 
@@ -132,7 +133,7 @@
     cursor: pointer;
   }
 
-  .intro p {
+  .intro div {
     margin-top: 8px;
   }
 

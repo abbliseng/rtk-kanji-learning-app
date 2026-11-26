@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- Helper page for scripts/extract_figures.py: reads the PDF with pdf.js in a browser. -->
+<html><body>
+<script type="module">
+  import * as pdfjs from '/pdfjs/pdf.mjs';
+  pdfjs.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.mjs';
+  let doc;
+  const open = async () => (doc ??= await pdfjs.getDocument('/book.pdf').promise);
+
+  /** Text items of pages from..to as [str, x, y, width, size, font]. */
+  window.items = async (from, to) => {
+    const d = await open();
+    const out = {};
+    for (let n = from; n <= Math.min(to, d.numPages); n++) {
+      const tc = await (await d.getPage(n)).getTextContent();
+      out[n] = tc.items
+        .filter((it) => it.str && it.str.trim())
+        .map((it) => [it.str, it.transform[4], it.transform[5], it.width, Math.hypot(it.transform[0], it.transform[1]), it.fontName]);
+    }
+    return out;
+  };
+
+  /** Render a page and cut out boxes given in PDF units [x0, y0, x1, y1] as PNG data URLs. */
+  window.crop = async (pageNo, boxes, scale) => {
+    const page = await (await open()).getPage(pageNo);
+    const vp = page.getViewport({ scale });
+    const canvas = Object.assign(document.createElement('canvas'), { width: vp.width, height: vp.height });
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    return boxes.map(([x0, y0, x1, y1]) => {
+      const [ax, ay] = vp.convertToViewportPoint(x0, y1);
+      const [bx, by] = vp.convertToViewportPoint(x1, y0);
+      const w = Math.max(1, Math.round(bx - ax));
+      const h = Math.max(1, Math.round(by - ay));
+      const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
+      c.getContext('2d').drawImage(canvas, Math.round(ax), Math.round(ay), w, h, 0, 0, w, h);
+      return c.toDataURL('image/png');
+    });
+  };
+  window.ready = true;
+</script>
+</body></html>

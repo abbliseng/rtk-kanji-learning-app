@@ -1,12 +1,17 @@
 <script lang="ts">
-  import type { BookPrimitive } from '../lib/db';
+  import type { BookNote, BookPrimitive } from '../lib/db';
   import { byFrame } from '../lib/kanji';
   import { app, bookStory, pendingStory, setMyStory } from '../lib/state.svelte';
+  import BookText from './BookText.svelte';
+  import StrokeRows from './StrokeRows.svelte';
 
+  /** compact: after an answer (Heisig folded away if you have your own story, no stroke order). */
   let { frame, compact = false }: { frame: number; compact?: boolean } = $props();
 
   const k = $derived(byFrame(frame));
   let story = $state<string | undefined>();
+  let strokeRows = $state<string[]>([]);
+  let notes = $state<BookNote[]>([]);
   let loaded = $state(false);
   let primitives = $state<BookPrimitive[]>([]);
   let mine = $state('');
@@ -19,7 +24,9 @@
     loaded = false;
     bookStory(f).then((r) => {
       story = r.story;
+      strokeRows = r.strokeRows ?? [];
       primitives = r.primitives;
+      notes = r.notes;
       loaded = true;
     });
     pendingStory(f).then((s) => {
@@ -72,11 +79,19 @@
       {#each primitives as p (p.id)}
         <div class="primitive small">
           <p class="muted">New primitive: <strong>{p.name}</strong></p>
-          <p class="story">{p.text}</p>
+          <BookText text={p.text} />
+          {#if !compact}<StrokeRows rows={p.strokeRows ?? []} label={p.name} />{/if}
         </div>
       {/each}
       {#if story}
-        <p class="story">{story}</p>
+        {#if !compact}<StrokeRows rows={strokeRows} label={k.keyword} />{/if}
+        <BookText text={story} />
+        {#each notes as n, i (i)}
+          <div class="note small">
+            <p class="muted">Note</p>
+            <BookText text={n.text} />
+          </div>
+        {/each}
       {:else if app.bookCount === 0}
         <p class="muted small">Import your book data in Settings to see Heisig's stories here.</p>
       {:else}
@@ -122,7 +137,8 @@
     gap: 8px;
   }
 
-  .primitive {
+  .primitive,
+  .note {
     border-left: 2px solid var(--border);
     padding-left: 10px;
     display: grid;

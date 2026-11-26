@@ -35,9 +35,13 @@ CJK = r"⺀-⿿　-〿㐀-䶿一-鿿豈-﫿\U00020000-\U0002FFFF"
 RE_HEADER = re.compile(rf"^(?:([{CJK}])\s*)?(\d{{1,4}})(?:\s+(\S.*))?$")
 RE_LESSON = re.compile(r"^\s*Lesson\s+(\d+)\s*$")
 RE_PRIMITIVE = re.compile(r"^\*\s+([^.\[\]]{1,40})$")
-RE_GLYPHS_ONLY = re.compile(rf"^[{CJK}\s.…�]+$")
+PUA = "-"
+RE_GLYPHS_ONLY = re.compile(rf"^[{CJK}{PUA}\s.…�]+$")
+# a stroke-order row that raw mode glued to the start of a text line, as in frame 476
+RE_ROW_PREFIX = re.compile(rf"^(?:[{CJK}{PUA}]\s+)+[{CJK}{PUA}]\s+(?=[A-Z*“])")
 RE_KANJI_LEAD = re.compile(rf"^([{CJK}])\s*(.*)$")
-RE_LAYOUT_FRAME = re.compile(r"^\s*(?:[^\d\s]\s*)?(\d{1,4})(\s|$)")
+RE_PRIMITIVE_BOX = re.compile(r"^\S?\s*\*\s{2,}\S")  # "丨*     walking stick", "*      a drop of"
+RE_LAYOUT_FRAME =re.compile(r"^\s*(?:[^\d\s]\s*)?(\d{1,4})(\s|$)")
 JUNK = {"OceanofPDF.com", "part one", "part two", "part three", "Stories", "Plots", "Elements"}
 END_MARKER = "INDEX 1"
 
@@ -63,22 +67,71 @@ def load_csv(path: Path | None) -> dict[int, dict]:
     return rows
 
 
-def lessons_from_layout(lines: list[str]) -> tuple[dict[int, int], dict[int, list[str]]]:
-    """Lesson number -> first frame, and lesson number -> intro lines."""
-    starts, intros, cur, last = {}, {}, None, 0
-    for line in lines:
-        m = RE_LESSON.match(line)
-        if m and int(m.group(1)) == len(starts) + 1:
-            cur = int(m.group(1))
-            intros[cur] = []
+def layout_structure(lines: list[str]):
+    """Read the visual layout (pdftotext -layout) for what lies *between* frames.
+
+    Frame and primitive text is indented; lesson introductions and the notes Heisig
+    puts between frames start at the left margin (a paragraph's first line may be
+    indented). Returns lesson start frames, intro lines per lesson, and notes as
+    {"afterFrame", "lesson", "lines"}.
+    """
+    def is_margin_text(line: str) -> bool:
+        if not line or line[0].isspace():
+            return False
+        s = line.strip()
+        return (bool(re.match(r"[A-Za-z“\"‘'(—…]", s)) and s not in JUNK
+                and not RE_LESSON.match(s) and not s.startswith(END_MARKER))
+
+    starts: dict[int, int] = {}
+    intros: dict[int, list[str]] = {}
+    notes: list[dict] = []
+    cur, last_frame, since_heading = 0, 0, False
+    block: list[str] | None = None
+
+    def close(followed_by_box: bool) -> None:
+        """End a margin block. Intros always count. A note counts only when a frame, a
+        primitive box or a lesson heading follows it; margin text followed by more
+        text is a frame's own text that happens to sit at the margin."""
+        nonlocal block
+        if block:
+            if since_heading:
+                intros.setdefault(cur, []).extend(block)
+            elif followed_by_box and not any(re.search(r"\[\d{1,2}\]", l) for l in block):
+                notes.append({"afterFrame": last_frame, "lesson": cur, "lines": block})
+        block = None
+
+    nonblank = [i for i, l in enumerate(lines) if l.strip()]
+    next_of = dict(zip(nonblank, nonblank[1:]))
+    for i in nonblank:
+        line = lines[i].rstrip()
+        s = line.strip()
+        if s.startswith(END_MARKER) and last_frame >= TOTAL:
+            break
+        m = RE_LESSON.match(s)
+        if m and int(m.group(1)) == cur + 1:
+            close(True)
+            cur, since_heading = int(m.group(1)), True
             continue
-        if cur and cur not in starts:
-            f = RE_LAYOUT_FRAME.match(line)
-            if f and last < int(f.group(1)) <= last + 300:
-                starts[cur] = last = int(f.group(1))
-            elif line.strip():
-                intros[cur].append(line.strip())
-    return starts, intros
+        f = RE_LAYOUT_FRAME.match(line)
+        if f and cur and last_frame < int(f.group(1)) <= last_frame + (300 if since_heading else 8):
+            close(True)
+            if since_heading:
+                starts.setdefault(cur, int(f.group(1)))
+            last_frame, since_heading = int(f.group(1)), False
+            continue
+        nxt = lines[next_of[i]] if i in next_of else ""
+        indent = len(line) - len(line.lstrip())
+        # an indented first line of a paragraph counts when it continues a margin block
+        para_start = block is not None and 0 < indent <= 6 and is_margin_text(nxt)
+        placeholder = re.match(r"^[A-Z]\s{2,}", line)  # a kanji drawn as an image, read as a letter
+        if cur and (is_margin_text(line) or para_start) and not placeholder:
+            if block is None:
+                block = []
+            block.append(s)
+        elif s not in JUNK:
+            close(bool(RE_PRIMITIVE_BOX.match(s)))
+    close(True)
+    return starts, intros, notes
 
 
 def find_header(lines: list[str], i: int, expected: int, ref: dict[int, dict]):
@@ -117,7 +170,8 @@ def to_paragraphs(raw: list[str]) -> list[str]:
         s = s.strip()
         if not s or s in JUNK or RE_GLYPHS_ONLY.match(s):
             continue
-        s = re.sub(rf"(\[\d{{1,2}}\])[{CJK}\s]+$", r"\1", s)  # stroke-order glyphs after the count
+        s = re.sub(rf"(\[\d{{1,2}}\])[{CJK}{PUA}\s]+$", r"\1", s)  # stroke-order glyphs after the count
+        s = RE_ROW_PREFIX.sub("", s)
         if cur and re.search(r"[A-Za-z]-$", cur[-1]):
             cur[-1] = cur[-1] + s  # line ends in a hyphen: join without a space, keep the hyphen
         else:
@@ -130,23 +184,23 @@ def to_paragraphs(raw: list[str]) -> list[str]:
     return [p for p in paras if re.search(r"[A-Za-z0-9]", p)]  # drop leftover glyph-only lines
 
 
-def strip_lesson_intros(lines: list[str], intro_blob: dict[int, str]) -> list[str]:
-    """Remove "Lesson N" headings and their intro text, wherever raw mode put them."""
-    out, i = [], 0
-    while i < len(lines):
-        m = RE_LESSON.match(lines[i])
-        if not m:
-            out.append(lines[i])
-            i += 1
-            continue
-        blob = intro_blob.get(int(m.group(1)), "")
-        i += 1
-        while i < len(lines):
-            n = norm(lines[i])
-            if n and (n not in blob or RE_HEADER.match(lines[i].strip())):
-                break
-            i += 1
-    return out
+def strip_between_text(lines: list[str], blobs: list[str]) -> list[str]:
+    """Drop "Lesson N" headings and every line of intros and notes from the raw text,
+    wherever raw mode put them (sometimes in the middle of a frame)."""
+    def inside(n: str) -> bool:
+        return any(n in b for b in blobs)
+
+    drop = [False] * len(lines)
+    for i, line in enumerate(lines):
+        n = norm(line)
+        if RE_LESSON.match(line) or (len(n) >= 15 and inside(n)):
+            drop[i] = True
+    for i, line in enumerate(lines):  # a paragraph's short last line, next to a dropped one
+        n = norm(line)
+        if not drop[i] and 0 < len(n) < 15 and inside(n) and not re.fullmatch(r"\s*(\S\s*)?\[\d{1,2}\]\s*", line) and (
+                (i > 0 and drop[i - 1]) or (i + 1 < len(lines) and drop[i + 1])):
+            drop[i] = True
+    return [l for l, d in zip(lines, drop) if not d]
 
 
 def close_enough(a: str, b: str) -> bool:
@@ -226,15 +280,91 @@ def suspicious(frames: list[dict], ref: dict[int, dict]) -> list[int]:
     return out
 
 
+FIGURES = ROOT / "private" / "rtk6-figures.json"
+
+
+def merge_figures(frames: list[dict], primitives: list[dict]) -> dict[str, str]:
+    """Add stroke-order rows from private/rtk6-figures.json (made by extract_figures.py)
+    to frames and primitives, and return the private-glyph images."""
+    if not FIGURES.exists():
+        print("no private/rtk6-figures.json: run scripts/extract_figures.py for stroke order and glyphs")
+        return {}
+    fig = json.loads(FIGURES.read_text(encoding="utf-8"))
+    for f in frames:
+        rows = fig["frames"].get(str(f["frame"]))
+        if rows:
+            f["strokeRows"] = rows
+    # primitive boxes: match on the frame they follow and their name
+    unused = list(fig["primitives"])
+    matched = 0
+    for p in primitives:
+        for k, q in enumerate(unused):
+            if q["afterFrame"] == p["afterFrame"] and (norm(q["name"]) == norm(p["name"])
+                                                       or norm(q["name"]).startswith(norm(p["name"])[:6])):
+                if q["rows"]:
+                    p["strokeRows"] = q["rows"]
+                matched += 1
+                del unused[k]
+                break
+    print(f"figures: {sum('strokeRows' in f for f in frames)} frames with stroke rows, "
+          f"{matched}/{len(primitives)} primitive boxes matched, {len(fig['glyphs'])} glyphs")
+    return fig["glyphs"]
+
+
+def replace_figure_chars(fig_path: Path, frames: list[dict], primitives: list[dict],
+                         notes: list[dict], intros: dict, glyphs: dict) -> None:
+    """Swap kanji that the ebook draws as primitive shapes (e.g. 僞 for "horns") for
+    private code points U+F0000… with an image in `glyphs`. Only the occurrence whose
+    preceding words match the PDF is changed; the same kanji elsewhere stays."""
+    if not fig_path.exists():
+        return
+    fig = json.loads(fig_path.read_text(encoding="utf-8"))
+    codes: dict[str, str] = {}
+    for key, url in fig.get("figureGlyphs", {}).items():
+        code = chr(0xF0000 + len(codes))
+        codes[key] = code
+        glyphs[f"{ord(code):05x}"] = url
+    texts = ([(f, "story") for f in frames] + [(p, "text") for p in primitives] + [(n, "text") for n in notes]
+             + [(intros, k) for k in intros])
+    by_name = {}
+    fig_prims = fig["primitives"]
+    done = 0
+    for use in fig.get("figureUses", []):
+        code = codes[use["key"]]
+        if use["kind"] == "lead" and use["primitive"] is not None:
+            target = fig_prims[use["primitive"]]
+            for p in primitives:
+                if p["afterFrame"] == target["afterFrame"] and norm(p["name"])[:6] == norm(target["name"])[:6] \
+                        and p["text"].startswith(use["char"]):
+                    p["text"] = code + p["text"][1:]
+                    done += 1
+                    break
+            continue
+        want = norm(use["before"])[-10:]
+        for obj, field in texts:
+            t = obj[field]
+            i = t.find(use["char"])
+            while i >= 0:
+                if want and norm(t[max(0, i - 60):i]).endswith(want):
+                    obj[field] = t[:i] + code + t[i + 1:]
+                    done += 1
+                    break
+                i = t.find(use["char"], i + 1)
+            else:
+                continue
+            break
+    print(f"figure-font shapes replaced: {done}/{len(fig.get('figureUses', []))}")
+
+
 def main() -> None:
     pdf = Path(sys.argv[1])
     ref = load_csv(Path(sys.argv[2]) if len(sys.argv) > 2 else None)
 
-    starts, intro_lines = lessons_from_layout(pdftotext(pdf, "-layout"))
-    intro_blob = {n: norm(" ".join(v)) for n, v in intro_lines.items()}
+    starts, intro_lines, note_blocks = layout_structure(pdftotext(pdf, "-layout"))
+    blobs = [norm(" ".join(v)) for v in intro_lines.values()] + [norm(" ".join(n["lines"])) for n in note_blocks]
     lesson_of = lambda frame: max(n for n, s in starts.items() if s <= frame)
 
-    lines = strip_lesson_intros(pdftotext(pdf, "-raw"), intro_blob)
+    lines = strip_between_text(pdftotext(pdf, "-raw"), blobs)
     frames, primitives = [], []
     expected, target = 1, None
 
@@ -290,15 +420,21 @@ def main() -> None:
     for p in primitives:
         p["text"] = "\n\n".join(to_paragraphs(p.pop("_raw")))
     intros = {n: "\n\n".join(to_paragraphs(v)) for n, v in intro_lines.items()}
+    notes = [{"afterFrame": n["afterFrame"], "lesson": n["lesson"],
+              "text": "\n\n".join(to_paragraphs(n["lines"]))} for n in note_blocks]
+
+    glyphs = merge_figures(frames, primitives)
+    replace_figure_chars(FIGURES, frames, primitives, notes, intros, glyphs)
 
     OUT.parent.mkdir(exist_ok=True)
     OUT.write_text(json.dumps({"edition": 6, "lessonStarts": starts, "lessonIntros": intros,
-                               "frames": frames, "primitives": primitives, "toCheck": to_check},
+                               "notes": notes, "frames": frames, "primitives": primitives,
+                               "glyphs": glyphs, "toCheck": to_check},
                               ensure_ascii=False, indent=1), encoding="utf-8")
 
     short = [f["frame"] for f in frames if len(f["story"]) < 15]
     print(f"worth checking in the book: {suspicious(frames, ref)}")
-    print(f"frames: {len(frames)}/{TOTAL}  lessons: {len(starts)}  primitives: {len(primitives)}")
+    print(f"frames: {len(frames)}/{TOTAL}  lessons: {len(starts)}  primitives: {len(primitives)}  notes: {len(notes)}")
     print(f"corrected from CSV, check in your book: {to_check}")
     print(f"frames with almost no text ({len(short)}): {short[:20]}")
     print(f"wrote {OUT.relative_to(ROOT)}")

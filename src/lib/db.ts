@@ -32,12 +32,22 @@ export interface ReviewLog {
 export interface BookStory {
   frame: number;
   story: string;
+  /** The book's stroke-by-stroke figures (PNG data URLs), Parts One and Two only. */
+  strokeRows?: string[];
 }
 
 export interface BookPrimitive {
   id?: number;
   name: string;
   afterFrame: number;
+  text: string;
+  strokeRows?: string[];
+}
+
+/** Heisig's notes between frames, such as the remarks closing a lesson. */
+export interface BookNote {
+  afterFrame: number;
+  lesson: number;
   text: string;
 }
 

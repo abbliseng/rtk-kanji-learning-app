@@ -3,9 +3,11 @@
   import { LESSONS, TOTAL } from '../lib/kanji';
   import { isLearned, stageGroup } from '../lib/srs';
   import { app, store } from '../lib/state.svelte';
+  import LessonSheet from './LessonSheet.svelte';
 
   let query = $state('');
   let filter = $state<'all' | 'learned' | 'started'>('all');
+  let openLesson = $state<number | null>(null);
 
   const learnedCount = $derived([...store.progress.values()].filter((p) => isLearned(p.stage)).length);
   const stage = (frame: number) => store.progress.get(frame)?.stage ?? 0;
@@ -44,7 +46,7 @@
 
 {#each visible as l (l.lesson)}
   <section>
-    <h2 class="muted small">Lesson {l.lesson}</h2>
+    <h2><button class="lesson-title muted small" onclick={() => (openLesson = l.lesson)}>Lesson {l.lesson} ›</button></h2>
     <div class="grid">
       {#each l.frames as k (k.frame)}
         <button class="cell kanji s-{stageGroup(stage(k.frame))}" onclick={() => (app.detail = k.frame)} aria-label="{k.frame} {k.keyword}"
@@ -56,6 +58,10 @@
 {:else}
   <p class="muted">Nothing matches.</p>
 {/each}
+
+{#if openLesson !== null}
+  <LessonSheet lesson={openLesson} onclose={() => (openLesson = null)} />
+{/if}
 
 <style>
   header {
@@ -92,8 +98,15 @@
   }
 
   h2 {
+    margin: 0 0 4px;
+  }
+
+  .lesson-title {
+    background: none;
+    border: none;
+    padding: 4px 0;
     font-weight: 600;
-    margin-bottom: 4px;
+    cursor: pointer;
   }
 
   .grid {

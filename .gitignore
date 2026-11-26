@@ -1,6 +1,7 @@
 # Copyrighted book material: never commit
 *.pdf
 private/
+imgs from book/
 
 node_modules/
 dist/
